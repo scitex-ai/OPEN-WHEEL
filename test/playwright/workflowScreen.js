@@ -176,11 +176,16 @@ export async function addListItem(page, dataCy, value) {
 export async function dragWithMouse(page, from, to) {
   await expect(from).toBeVisible();
   await expect(to).toBeVisible();
-  await from.scrollIntoViewIfNeeded();
-  const a = await from.boundingBox();
-  const b = await to.boundingBox();
-  expect(a, "start of the drag").not.toBeNull();
-  expect(b, "end of the drag").not.toBeNull();
+  let a;
+  let b;
+  //the graph may be drawn again after the step before, which replaces the element to be dragged
+  await expect(async ()=>{
+    await from.scrollIntoViewIfNeeded({ timeout: 2000 });
+    a = await from.boundingBox({ timeout: 2000 });
+    b = await to.boundingBox({ timeout: 2000 });
+    expect(a, "start of the drag").not.toBeNull();
+    expect(b, "end of the drag").not.toBeNull();
+  }).toPass({ timeout: 20000 });
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();
   await page.mouse.move((a.x + b.x) / 2 + a.width / 2, (a.y + b.y) / 2 + a.height / 2, { steps: 5 });
