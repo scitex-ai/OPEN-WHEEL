@@ -4,19 +4,19 @@
  */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { expect } from "chai";
 import { createRunKey, registerCommand, removeCommand } from "../../../app/agent_relay/core/run_key.mjs";
+import { SSHD, startSshd } from "../../testSshd.js";
 
-const SSHD = "/usr/sbin/sshd";
 const HOUR = 3600 * 1000;
 
 //a real sshd of this user with its own folder; the ~/.ssh of the user is not touched
 describe("key for one run", function () {
   this.timeout(30000);
   let dir, port, sshd, key;
+  let more = [];
   const keys = ()=>{
     return fs.readFileSync(path.join(dir, "authorized_keys"), "utf8");
   };
@@ -36,8 +36,16 @@ describe("key for one run", function () {
       });
     });
   };
+  //sshd hands its time zone on to a login, and reads the end of a key in that zone
+  const loginEnv = { PATH: process.env.PATH, SSH_CONNECTION: "127.0.0.1 1 127.0.0.1 2", ...(process.env.TZ ? { TZ: process.env.TZ } : {}) };
+  //refused by the sshd, not for another reason such as no connection
+  const refused = async ()=>{
+    const r = await login(key.socketPath, "echo in");
+    expect(r.code).to.not.equal(0);
+    expect(r.out).to.include("Permission denied");
+  };
   const sh = (command)=>{
-    return spawnSync("sh", ["-c", command], { encoding: "utf8", env: { PATH: process.env.PATH, SSH_CONNECTION: "127.0.0.1 1 127.0.0.1 2" } });
+    return spawnSync("sh", ["-c", command], { encoding: "utf8", env: loginEnv });
   };
   const quoted = ()=>{
     return `"${dir}"`;
@@ -47,31 +55,7 @@ describe("key for one run", function () {
     if (!fs.existsSync(SSHD)) this.skip();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "wheel-run-key-test-"));
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path.join(dir, "host")]);
-    port = await new Promise((resolve)=>{
-      const s = net.createServer().listen(0, "127.0.0.1", ()=>{
-        const p = s.address().port;
-        s.close(()=>{
-          return resolve(p);
-        });
-      });
-    });
-    fs.writeFileSync(path.join(dir, "config"), `Port ${port}\nListenAddress 127.0.0.1\nHostKey ${dir}/host\nPidFile none\nUsePAM no\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthorizedKeysFile ${dir}/authorized_keys\n`);
-    sshd = spawn(SSHD, ["-D", "-e", "-f", path.join(dir, "config")], { stdio: "ignore" });
-
-    for (let i = 0; i < 50; i++) {
-      const up = await new Promise((resolve)=>{
-        const c = net.connect(port, "127.0.0.1", ()=>{
-          c.destroy();
-          resolve(true);
-        }).on("error", ()=>{
-          return resolve(false);
-        });
-      });
-      if (up) break;
-      await new Promise((r)=>{
-        return setTimeout(r, 100);
-      });
-    }
+    ({ port, sshd } = await startSshd(dir, path.join(dir, "authorized_keys")));
   });
   after(()=>{
     sshd?.kill();
@@ -82,16 +66,20 @@ describe("key for one run", function () {
     key = await createRunKey({ name: "wheel-run-test" });
   });
   afterEach(()=>{
-    return key.close();
+    //also after a failure: an open key keeps the test program from ending
+    [key, ...more].forEach((k)=>{
+      return k.close();
+    });
+    more = [];
   });
 
   it("logs in after it is registered and not after it is removed", async ()=>{
-    expect((await login(key.socketPath, "echo in")).code).to.not.equal(0);
+    await refused();
     const r = sh(registerCommand(key, Date.now() + HOUR, quoted()));
     expect(r.status, r.stderr).to.equal(0);
     expect(await login(key.socketPath, "echo in")).to.deep.equal({ code: 0, out: "in\n" });
     expect(sh(removeCommand(key, quoted())).status).to.equal(0);
-    expect((await login(key.socketPath, "echo in")).code).to.not.equal(0);
+    await refused();
     expect(keys()).to.equal("# mine\nssh-ed25519 AAAAother other\n");
     expect(fs.readdirSync(dir).filter((n)=>{
       return n.startsWith(".wheel");
@@ -99,11 +87,11 @@ describe("key for one run", function () {
   });
   it("is refused after its end, and from another place", async ()=>{
     expect(sh(registerCommand(key, Date.now() - HOUR, quoted())).status).to.equal(0);
-    expect((await login(key.socketPath, "echo in")).code).to.not.equal(0);
+    await refused();
     sh(removeCommand(key, quoted()));
     sh(`SSH_CONNECTION="192.0.2.1 1 2 3"; ${registerCommand(key, Date.now() + HOUR, quoted())}`);
     expect(keys()).to.include("from=\"192.0.2.1\"");
-    expect((await login(key.socketPath, "echo in")).code).to.not.equal(0);
+    await refused();
   });
   it("is not registered when the place it is used from is unknown", ()=>{
     const before = keys();
@@ -114,15 +102,16 @@ describe("key for one run", function () {
     sh(registerCommand(key, Date.now() + HOUR, quoted()));
     const r = await login(key.socketPath, "echo in", ["-o", "ExitOnForwardFailure=yes", "-R", "0:127.0.0.1:1"]);
     expect(r.code).to.not.equal(0);
+    expect(r.out).to.include("remote port forwarding failed");
   });
-  it("keeps all keys when several runs start and end together", async ()=>{
-    const more = await Promise.all([1, 2, 3, 4].map((i)=>{
+  const startAndEndTogether = async (env)=>{
+    more = await Promise.all([1, 2, 3, 4].map((i)=>{
       return createRunKey({ name: `wheel-run-${i}` });
     }));
     const all = (make)=>{
       return Promise.all(more.map((k)=>{
         return new Promise((resolve)=>{
-          spawn("sh", ["-c", make(k)], { env: { PATH: process.env.PATH, SSH_CONNECTION: "127.0.0.1 1 2 3" } }).on("close", resolve);
+          spawn("sh", ["-c", make(k)], { env }).on("close", resolve);
         });
       }));
     };
@@ -134,9 +123,20 @@ describe("key for one run", function () {
       return removeCommand(k, quoted());
     })).to.deep.equal([0, 0, 0, 0]);
     expect(keys()).to.equal("# mine\nssh-ed25519 AAAAother other\n");
-    more.forEach((k)=>{
-      return k.close();
-    });
+  };
+  it("keeps all keys when several runs start and end together", ()=>{
+    return startAndEndTogether(loginEnv);
+  });
+  it("keeps all keys where mkdir also succeeds for a folder another program has just made", async ()=>{
+    //the mkdir of Ubuntu 26.04 (uutils) does so when both start at the same moment. Here it always does, and grep is slow
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    const real = (name)=>{
+      return execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim();
+    };
+    fs.writeFileSync(path.join(bin, "mkdir"), `#!/bin/sh\n${real("mkdir")} "$@" 2>/dev/null || [ -d "$1" ]\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "grep"), `#!/bin/sh\n${real("grep")} "$@"; r=$?; sleep 0.2; exit $r\n`, { mode: 0o755 });
+    await startAndEndTogether({ ...loginEnv, PATH: `${bin}:${process.env.PATH}` });
   });
   it("signs nothing but logins, and nothing after it is closed", async ()=>{
     const signer = path.join(dir, "k.pub");
@@ -150,6 +150,6 @@ describe("key for one run", function () {
     sh(registerCommand(key, Date.now() + HOUR, quoted()));
     key.close();
     expect(fs.existsSync(key.socketPath)).to.be.false;
-    expect((await login(key.socketPath, "echo in")).code).to.not.equal(0);
+    await refused();
   });
 });
