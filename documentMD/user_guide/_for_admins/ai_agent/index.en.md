@@ -122,6 +122,7 @@ Everyone who has the project open sees the talk. The window shows the latest 100
 With the signer page, WHEEL makes a throwaway key for each run, registers it in `~/.ssh/authorized_keys` on the remote host and removes it when the run has ended.
 This key signs without asking. While the run lasts, a task on the WHEEL server could use it to log in to that remote host, too. `WHEEL_RUN_KEY=none` switches the key off. Then keep the signer page open until the run has finished.
 If the key cannot be registered, the screen shows a notice. Then keep the signer page open until the run has finished.
+If the log of WHEEL says `authorized_keys is locked`, a run that was killed may have left its lock behind. Make sure that no other project is running, then delete `~/.ssh/.wheel-lock` on the remote host.
 A direct copy of files between two remote hosts needs the signer page, too.
 If a remote host does not allow a program to register a key, set `WHEEL_RUN_KEY` to the names of the hosts that allow it, or to `none`.
 {% endcapture %}
