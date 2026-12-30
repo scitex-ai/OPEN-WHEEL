@@ -24,6 +24,8 @@ concurrency:
 jobs:
   # Build job
   build:
+    #not in a fork: this publishes the user guide. The deploy job needs this one and is skipped with it
+    if: github.repository == 'RIKEN-RCCS/OPEN-WHEEL'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

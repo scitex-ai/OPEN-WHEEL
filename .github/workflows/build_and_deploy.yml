@@ -10,7 +10,8 @@ on:
       - "dev/**"
 jobs:
   build_and_deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    #not in a fork: this pushes the image and makes the release
+    if: github.repository == 'RIKEN-RCCS/OPEN-WHEEL' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true)
     env:
       DOCKER_USER_NAME: ${{ vars.DOCKER_USER_NAME }}
       DOCKER_CONTAINER_NAME: ${{ vars.DOCKER_CONTAINER_NAME }}
