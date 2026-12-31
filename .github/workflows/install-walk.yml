@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      SOURCE_REPO: https://github.com/scitex-ai/OPEN-WHEEL.git
-      SOURCE_BRANCH: test/8ffcde52
+      SOURCE_REPO: https://github.com/RIKEN-RCCS/OPEN-WHEEL.git
+      SOURCE_BRANCH: ai-support
       SOURCE_TREE: b0d8888ac389b092c8b0e1401b3595cf4a53e79e
     steps:
       - uses: actions/checkout@v4
