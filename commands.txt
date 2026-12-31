@@ -1,0 +1,18 @@
+# step 1
+docker build -t wheel:ai .
+# step 3
+(umask 077; openssl rand -hex 32 > CONFIG_DIR/mcp-token)
+# step 4
+docker run -d --name wheel -v ${HOME}:/root -v CONFIG_DIR:/usr/src/server/app/config \
+  -p 127.0.0.1:8089:8089 \
+  -e WHEEL_MCP_TOKEN_FILE=/usr/src/server/app/config/mcp-token \
+  -e WHEEL_AI_REMOTE_ACCESS=1 \
+  -e WHEEL_ENABLE_AUTH=1 \
+  -e WHEEL_USER_DB_DIR=/usr/src/server/app/config \
+  -e WHEEL_AGENT_RELAY=1 \
+  wheel:ai
+# step 5
+docker exec wheel node bin/passwordDBTool.js -u 名前 -p パスワード
+# step 7
+docker stop wheel
+docker start wheel

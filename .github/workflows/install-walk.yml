@@ -1,0 +1,34 @@
+# Installs WHEEL from the source once, on a fresh computer.
+name: install walk
+on:
+  push:
+    branches: [test/install-walk]
+permissions:
+  contents: read
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SOURCE_REPO: https://github.com/scitex-ai/OPEN-WHEEL.git
+      SOURCE_BRANCH: test/8ffcde52
+      SOURCE_TREE: b0d8888ac389b092c8b0e1401b3595cf4a53e79e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: A browser for the person of this walk
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Install and use WHEEL
+        run: node walk.mjs commands.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-walk
+          path: out
+          retention-days: 14
